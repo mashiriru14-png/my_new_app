@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>10分タイマー</title>
+    <style>
+        :root {
+            --primary-color: #00e676;
+            --bg-color: #121212;
+            --surface-color: #1e1e1e;
+            --text-color: #ffffff;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+            transition: background-color 0.5s ease;
+        }
+
+        /* 警告状態（残り30秒以下） */
+        body.warning {
+            --primary-color: #ff1744;
+            animation: pulse-bg 1.5s infinite alternate;
+        }
+
+        @keyframes pulse-bg {
+            0% { background-color: #121212; }
+            100% { background-color: #3a0007; }
+        }
+
+        .timer-container {
+            position: relative;
+            width: 300px;
+            height: 300px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* 円形プログレスバー */
+        svg {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            transform: rotate(-90deg);
+        }
+
+        circle {
+            fill: none;
+            stroke-width: 8;
+        }
+
+        .bg-circle {
+            stroke: #2c2c2c;
+        }
+
+        .progress-circle {
+            stroke: var(--primary-color);
+            stroke-dasharray: 816.8; /* 2 * PI * r (r=130) */
+            stroke-dashoffset: 0;
+            stroke-linecap: round;
+            transition: stroke-dashoffset 1s linear, stroke 0.5s ease;
+        }
+
+        .time-display {
+            font-size: 56px;
+            font-weight: bold;
+            font-variant-numeric: tabular-nums;
+            z-index: 10;
+        }
+
+        .controls {
+            margin-top: 40px;
+            display: flex;
+            gap: 15px;
+        }
+
+        button {
+            background-color: var(--surface-color);
+            color: var(--text-color);
+            border: 2px solid #444;
+            padding: 12px 30px;
+            font-size: 18px;
+            font-weight: bold;
+            border-radius: 30px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            outline: none;
+        }
+
+        button:hover {
+            background-color: #333;
+            border-color: var(--primary-color);
+            transform: translateY(-2px);
+        }
+
+        button:active {
+            transform: translateY(1px);
+        }
+
+        #startStopBtn {
+            border-color: var(--primary-color);
+        }
+
+        #startStopBtn.running {
+            border-color: #ff9100;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="timer-container">
+        <svg>
+            <circle class="bg-circle" cx="150" cy="150" r="130"></circle>
+            <circle class="progress-circle" id="progress" cx="150" cy="150" r="130"></circle>
+        </svg>
+        <div class="time-display" id="display">10:00</div>
+    </div>
+
+    <div class="controls">
+        <button id="startStopBtn">スタート</button>
+        <button id="resetBtn">リセット</button>
+    </div>
+
+    <script>
+        const totalSeconds = 10 * 60; // 10分
+        let secondsLeft = totalSeconds;
+        let timerInterval = null;
+
+        const display = document.getElementById('display');
+        const progressCircle = document.getElementById('progress');
+        const startStopBtn = document.getElementById('startStopBtn');
+        const resetBtn = document.getElementById('resetBtn');
+
+        const totalDash = 2 * Math.PI * 130; // 周長
+
+        // Web Audio API を使ってその場でビープ音（アラーム音）を作成
+        function playAlarm() {
+            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const playBeep = (delay) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(880, audioCtx.currentTime + delay); // A5の音
+                
+                gain.gain.setValueAtTime(0.5, audioCtx.currentTime + delay);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + delay + 0.3);
+                
+                osc.start(audioCtx.currentTime + delay);
+                osc.stop(audioCtx.currentTime + delay + 0.3);
+            };
+
+            // ピピピ、ピピピ と4回鳴らす
+            for (let i = 0; i < 4; i++) {
+                playBeep(i * 0.6);
+                playBeep(i * 0.6 + 0.15);
+            }
+        }
+
+        function updateDisplay() {
+            const minutes = Math.floor(secondsLeft / 60);
+            const seconds = secondsLeft % 60;
+            display.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+
+            // 円ゲージの更新
+            const offset = totalDash - (secondsLeft / totalSeconds) * totalDash;
+            progressCircle.style.strokeDashoffset = offset;
+
+            // 残り30秒以下でアラート演出
+            if (secondsLeft <= 30 && secondsLeft > 0) {
+                document.body.classList.add('warning');
+            } else {
+                document.body.classList.remove('warning');
+            }
+        }
+
+        function startTimer() {
+            if (timerInterval) return;
+
+            // iOSなどのブラウザ制限対策：ボタンタップ時にAudioContextを有効化
+            const dummyCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+            timerInterval = setInterval(() => {
+                if (secondsLeft > 0) {
+                    secondsLeft--;
+                    updateDisplay();
+                } else {
+                    clearInterval(timerInterval);
+                    timerInterval = null;
+                    startStopBtn.textContent = 'スタート';
+                    startStopBtn.classList.remove('running');
+                    playAlarm();
+                }
+            }, 1000);
+
+            startStopBtn.textContent = '一時停止';
+            startStopBtn.classList.add('running');
+        }
+
+        function stopTimer() {
+            clearInterval(timerInterval);
+            timerInterval = null;
+            startStopBtn.textContent = 'スタート';
+            startStopBtn.classList.remove('running');
+        }
+
+        startStopBtn.addEventListener('click', () => {
+            if (timerInterval) {
+                stopTimer();
+            } else {
+                startTimer();
+            }
+        });
+
+        resetBtn.addEventListener('click', () => {
+            stopTimer();
+            secondsLeft = totalSeconds;
+            updateDisplay();
+        });
+
+        // 初期表示の設定
+        updateDisplay();
+    </script>
+</body>
+</html>
